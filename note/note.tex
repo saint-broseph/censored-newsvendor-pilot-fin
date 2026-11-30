@@ -1,0 +1,98 @@
+\documentclass[11pt]{article}
+\usepackage[margin=0.9in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx,booktabs,microtype}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue]{hyperref}
+\setlength{\parskip}{3pt}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+
+\title{How Much Is an AI Forecast Worth When Sales Are Censored?\\[2pt]
+\large A small pilot study}
+\author{Tanishq Sahu\\ {\small BITS Pilani, K.K.\ Birla Goa Campus}}
+\date{{\small November 2026 \quad$\cdot$\quad Built with AI coding assistance \quad$\cdot$\quad
+Code: \href{https://github.com/saint-broseph/censored-newsvendor-pilot}{\texttt{github.com/saint-broseph/censored-newsvendor-pilot}}}}
+
+\begin{document}
+\maketitle
+
+\section{The question}
+When a store runs out of stock, its sales stop at the shelf count and the demand above it is never recorded. If this happens often, sales alone cannot tell a retailer how much to order. Hssaine and Sinclair~\cite{hs} show this precisely and give the best ``worst-case'' order for that situation. Chen, Simchi-Levi and Xiong~\cite{csx} show that predictions from a pretrained model can narrow down what missing data could look like, even when the predictions are not accurate.
+
+This pilot puts the two ideas together on a toy problem. \textbf{If the retailer also has a coarse AI demand forecast, seen even on days it sold out, how much does that forecast help?} I am new to this area, so the goal was to understand the ideas by building something small and checking it carefully, not to produce new theory.
+
+\section{Setup}
+Demand $D$ in a period is a whole number between 0 and $M=80$. Ordering $q$ costs $b=4$ per unit short and $h=1$ per unit left over, so the best order is the 80th percentile of demand ($\rho=b/(b+h)=0.8$). Past orders were 26, 30 and 34. Sales show demand exactly below the largest past order $\lambda=34$, and above it only the total probability $m=P(D\ge 34)$. Because $P(D<34)=0.65$ is below 0.8, the best order cannot be learned from sales.
+
+The forecast is a 1--5 score: the model's prediction $D+\sigma Z$ ($Z$ standard normal, $\sigma=4$) is reported only as which bucket it falls in, with cut points 20, 30, 40 and 50. On days that sold out we still see the score. Two assumptions let the score say something about the hidden demand: the score does not depend on whether the day sold out once demand is known, and the forecast's error pattern, estimated on days that did not sell out, also holds for high demand. The second cannot be checked from sales data.
+
+Together these give one linear equation per score value: the share of sold-out days with score $f$ must equal $\sum_{y\ge\lambda}P(F=f\mid D=y)\,p_y$, where $p_y$ is the unknown probability of demand $y$. Because of sampling error I only require these equations to hold up to a total slack $\delta$.
+
+\section{Method: the worst-case order is one linear program}
+For any order $q$, the \emph{regret} is how much more it costs than the best order would. The robust order minimises the largest regret over every demand distribution that fits the data. For a fixed $q$ and comparison order $j$, the worst case is a small linear program over $p$, and LP duality~\cite{bt} replaces it with an equivalent minimisation:
+\[
+\max_{p\ \text{fits the data}} \ \sum_{y\ge\lambda} g_y\,p_y
+\;=\;
+\min_{\mu,\,\nu}\ \Big\{\, m\,\mu + \beta^\top\nu + \delta\,\|\nu\|_\infty \ :\ \mu + (K^\top\nu)_y \ge g_y \ \text{ for all } y\ge\lambda \Big\},
+\]
+where $g_y$ is the extra cost of ordering $q$ instead of $j$ when demand is $y$, $K$ holds the forecast's error probabilities and $\beta$ the observed scores on sold-out days. Since the cost of ordering $q$ is the larger of two straight lines in $q$, each constraint splits into two linear ones. Doing this for every comparison order $j$ turns the whole problem into a single LP, solved with SciPy's HiGHS solver in well under a second.
+
+\textbf{Checks.} Without a forecast, the LP should give exactly Hssaine and Sinclair's closed-form answer. Over 25 combinations of $\lambda$ and costs it matches to $2\times10^{-14}$, and gives zero regret in the 5 cases where the best order is learnable. With a forecast, a separate solver that tries every worst case directly gives the same value, and no other order does better. These checks and the estimators are covered by 25 automated tests.
+
+\begin{figure}[t]
+\centering\includegraphics[width=0.84\textwidth]{../figures/fig1_setup.pdf}
+\caption{Demand above 34 is hidden by stockouts. Without the forecast, the worst-case order hedges against demand as high as 80 and orders 53.5. With the forecast, it orders 41.4, close to the best order of 40.}
+\end{figure}
+
+\section{Results}
+I measure \emph{excess cost}: regret as a share of the best possible expected cost (20.1 per period).
+
+\textbf{One coarse forecast removes most of the loss.} Without the forecast, the worst-case order is 53.5 (Fig.~1). It is guaranteed to be at most 97\% more expensive than the best order, and is actually 28\% more expensive. Treating sales as demand orders 30 and is no better (29\%). With the forecast, the order is 41.4: the guarantee drops to 7.8\% and the actual excess cost to 0.26\%, so about 99\% of the loss from censoring is recovered. Figure~2 shows that this holds while the forecast's noise is smaller than the spread of demand, and fades after that.
+
+\begin{figure}[t]
+\centering\includegraphics[width=0.86\textwidth]{../figures/fig2_value_vs_noise.pdf}
+\caption{Value of the forecast as its noise grows (sampling slack set for 1{,}000 periods of data). Grey line: noise equal to the standard deviation of demand.}
+\end{figure}
+
+\textbf{The heavier the censoring, the more the forecast helps.} Table~1 moves the largest past order. With heavy censoring, both alternatives are very expensive; with the forecast the excess cost stays below 0.4\%.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{rrrrr}
+\toprule
+& & \multicolumn{3}{c}{Actual excess cost} \\ \cmidrule(l){3-5}
+Largest past order $\lambda$ & $P(D<\lambda)$ & Treat sales as demand & Robust, no forecast & Robust, with forecast \\
+\midrule
+20 & 0.23 & 128\% & 74\% & 0.35\% \\
+26 & 0.42 & 68\% & 61\% & 0.34\% \\
+30 & 0.54 & 59\% & 46\% & 0.38\% \\
+34 & 0.65 & 29\% & 28\% & 0.26\% \\
+38 & 0.75 & 9.9\% & 8.2\% & 0.07\% \\
+40 & 0.79 & 6.9\% & 1.2\% & 0.22\% \\
+\bottomrule
+\end{tabular}
+\caption{Excess cost as censoring gets lighter. Above $P(D<\lambda)=0.8$ the best order can be learned from sales.}
+\end{table}
+
+\textbf{It still works when everything is estimated from data.} I simulated $n$ periods of sales, estimated the visible part of demand with the Kaplan--Meier estimator~\cite{km}, fitted the forecast's error pattern by maximum likelihood on days that did not sell out, set the slack to $\delta=m\sqrt{L/n_s}$ ($L=5$ scores, $n_s$ sold-out days), and solved the LP. Over 100 repetitions (Fig.~3), the median excess cost was 1.6\% with 250 periods, 0.61\% with 1{,}000 and 0.08\% with 4{,}000. Both alternatives stayed near 28\%. In all 300 runs the guarantee was at least the actual excess cost.
+
+\begin{figure}[t]
+\centering\includegraphics[width=0.66\textwidth]{../figures/fig3_finite_sample.pdf}
+\caption{Excess cost when all inputs are estimated from $n$ simulated periods (100 repetitions; boxes show quartiles, whiskers the 5th--95th percentiles).}
+\end{figure}
+
+\section{What this pilot does not do}
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item \textbf{The slack $\delta$ is a rule of thumb.} It has no formal coverage guarantee. Chen et al.~\cite{csx} give a proper inference method, which I have not implemented.
+\item \textbf{The forecast is assumed to be unbiased for high demand.} A forecaster trained on censored sales could easily under-predict high demand, and that would not show up in the data used to check it. Testing this is the most important next step.
+\item \textbf{Past orders are assumed not to depend on the forecast.} If they did, a sell-out would depend on the score and the first assumption would fail.
+\item \textbf{Everything is synthetic.} One product, one period at a time, a known upper bound on demand. A retail dataset that marks stockouts would be the first real test.
+\end{itemize}
+
+\begin{thebibliography}{9}\small
+\bibitem{csx} H.~Chen, D.~Simchi-Levi, R.~Xiong. Partial identification under missing data using weak shadow variables from pretrained models. arXiv:2602.16061, 2026.
+\bibitem{hs} C.~Hssaine, S.~R.~Sinclair. The data-driven censored newsvendor problem. arXiv:2412.01763, 2024.
+\bibitem{bt} D.~Bertsimas, J.~N.~Tsitsiklis. \emph{Introduction to Linear Optimization}. Athena Scientific, 1997.
+\bibitem{km} E.~L.~Kaplan, P.~Meier. Nonparametric estimation from incomplete observations. \emph{J.\ American Statistical Association} 53(282):457--481, 1958.
+\end{thebibliography}
+\end{document}
