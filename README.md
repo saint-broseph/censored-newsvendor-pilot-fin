@@ -1,6 +1,6 @@
 # How much is an AI forecast worth when sales are censored?
 
-A small pilot study, built with AI coding assistance, of the robust newsvendor problem when stockouts hide demand and a coarse AI forecast is available.
+A small pilot study of the robust newsvendor problem when stockouts hide demand and a coarse AI forecast is available.
 
 When a store sells out, its sales stop at the shelf count, so the demand above it is never recorded. If that happens often, sales alone can't tell you how much to order (Hssaine & Sinclair, 2024), and the safe "worst-case" order hedges against very high demand. Chen, Simchi-Levi & Xiong (2026) show that predictions from a pretrained model can narrow down what the missing data could look like. This pilot asks how much a 1–5 forecast score, seen even on sold-out days, helps on a toy version of the problem.
 
